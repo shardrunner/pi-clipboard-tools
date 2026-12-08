@@ -1,47 +1,61 @@
-import { copyToClipboard, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { copyToClipboard, type ExtensionAPI, type SessionEntry } from "@earendil-works/pi-coding-agent";
 
 const shellLanguages = new Set(["bash", "sh", "zsh", "shell"]);
 
-type Role = "user" | "assistant";
-
-/** Text blocks of a message with the given role (thinking, tool calls, images skipped); undefined for other entries. */
-function textBlocks(entry: unknown, role: Role): string[] | undefined {
-  if (!entry || typeof entry !== "object" || !("type" in entry) || entry.type !== "message" ||
-      !("message" in entry) || !entry.message || typeof entry.message !== "object" ||
-      !("role" in entry.message) || entry.message.role !== role) return undefined;
-  const content = "content" in entry.message ? entry.message.content : undefined;
-  return typeof content === "string" ? [content] : Array.isArray(content)
-    ? content.filter((block) => block?.type === "text" && typeof block.text === "string").map((block) => block.text)
-    : [];
+/** Branch entries minus those Pi omitted from context (e.g. failed auto-retry attempts). */
+function activeEntries(branch: readonly SessionEntry[]): SessionEntry[] {
+  const omitted = new Set(branch.flatMap((e) => e.type === "context_edit" && e.replacement === null ? [e.targetId] : []));
+  return branch.filter((e) => !omitted.has(e.id));
 }
 
-const messageText = (entry: unknown, role: Role) => textBlocks(entry, role)?.join("");
+/** Text blocks of a user/assistant message (thinking, tool calls, images skipped); undefined for other entries. */
+function textBlocks(entry: SessionEntry, role: "user" | "assistant"): string[] | undefined {
+  if (entry.type !== "message" || entry.message.role !== role) return undefined;
+  const content = entry.message.content;
+  return typeof content === "string" ? [content] : content.flatMap((block) => block.type === "text" ? [block.text] : []);
+}
 
-/** All complete assistant fences on the branch, in order. */
-export function codeBlocks(entries: readonly unknown[], shellOnly = false): string[] {
-  const blocks: string[] = [];
-  for (const text of entries.flatMap((entry) => textBlocks(entry, "assistant") ?? [])) {
-    // Scan *all* fences, including non-shell ones, to avoid treating their contents as prose.
-    // Capture the full opener without backtracking to a shorter run. A close
-    // must use the same marker and be at least as long as that opener.
-    const fence = /^ {0,3}((`|~)\2{2,})(?!\2)([^\r\n]*)\r?\n([\s\S]*?)^ {0,3}\1\2*[ \t]*(?:\r?\n|$)/gm;
-    for (const match of text.matchAll(fence)) {
-      if (shellOnly && !shellLanguages.has(match[3].trim().toLowerCase())) continue;
-      const block = match[4].replace(/\r?\n$/, "");
-      if (block.trim()) blocks.push(block);
+/** Assistant text blocks render as separate Markdown, so keep them apart; user text is joined as Pi joins it. */
+function messageText(entry: SessionEntry, role: "user" | "assistant"): string | undefined {
+  return textBlocks(entry, role)?.filter((text) => text.trim()).join(role === "assistant" ? "\n\n" : "");
+}
+
+/** Complete fenced blocks in Markdown text; a closer may be longer than its opener, an unclosed fence is dropped. */
+function fences(text: string): Array<{ info: string; body: string }> {
+  const found: Array<{ info: string; body: string }> = [];
+  let open: { marker: string; info: string; lines: string[] } | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    if (open) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === open.marker[0] && close[1].length >= open.marker.length) {
+        found.push({ info: open.info, body: open.lines.join("\n") });
+        open = undefined;
+      } else open.lines.push(line);
+    } else {
+      const start = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      // A backtick fence's info string cannot contain backticks; such a line is inline code.
+      if (start && !(start[1][0] === "`" && start[2].includes("`"))) open = { marker: start[1], info: start[2].trim(), lines: [] };
     }
   }
-  return blocks;
+  return found;
+}
+
+/** All complete assistant fences on the branch, in order. */
+export function codeBlocks(branch: readonly SessionEntry[], shellOnly = false): string[] {
+  return activeEntries(branch).flatMap((entry) => textBlocks(entry, "assistant") ?? []).flatMap(fences)
+    .filter(({ info, body }) => body.trim() && (!shellOnly || shellLanguages.has(info.toLowerCase())))
+    .map(({ body }) => body);
 }
 
 /** First (count > 0) or last (count < 0) |count| user/assistant text messages as Markdown. */
-function conversation(entries: readonly unknown[], count: number): string | undefined {
+function conversation(branch: readonly SessionEntry[], count: number): string | undefined {
   const messages: string[] = [];
-  for (const entry of entries) {
-    const userText = messageText(entry, "user")?.trim();
-    const assistantText = messageText(entry, "assistant")?.trim();
-    if (userText) messages.push(`## User\n\n${userText}`);
-    if (assistantText) messages.push(`## Assistant\n\n${assistantText}`);
+  for (const entry of activeEntries(branch)) {
+    for (const [role, heading] of [["user", "## User"], ["assistant", "## Assistant"]] as const) {
+      // Strip only blank edge lines: leading indentation can be Markdown (indented code).
+      const text = messageText(entry, role)?.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
+      if (text) messages.push(`${heading}\n\n${text}`);
+    }
   }
   if (count === 0 || Math.abs(count) > messages.length) return undefined;
   return (count > 0 ? messages.slice(0, count) : messages.slice(count)).join("\n\n");
@@ -49,17 +63,17 @@ function conversation(entries: readonly unknown[], count: number): string | unde
 
 export function register(pi: ExtensionAPI, copy: (text: string) => Promise<void> = copyToClipboard): void {
   const add = (name: string, description: string, what: string, argName: "index" | "count", defaultArg: number,
-    select: (branch: readonly unknown[], arg: number) => string | undefined) => {
+    select: (branch: readonly SessionEntry[], arg: number) => string | undefined) => {
     pi.registerCommand(name, {
       description: `${description} [${argName}, default ${defaultArg}]`,
       handler: async (args, ctx) => {
         if (ctx.mode !== "tui") throw new Error(`/${name} is only available in TUI mode.`);
         const raw = args.trim();
-        if (raw && !/^[+-]?\d+$/.test(raw)) {
+        const arg = raw ? Number(raw) : defaultArg;
+        if (raw && (!/^[+-]?\d+$/.test(raw) || !Number.isSafeInteger(arg))) {
           ctx.ui.notify(`/${name}: expected an integer ${argName}, got "${raw}".`, "error");
           return;
         }
-        const arg = raw ? Number(raw) : defaultArg;
         const text = select(ctx.sessionManager.getBranch(), arg);
         if (!text?.trim()) {
           ctx.ui.notify(`No ${what} for ${argName} ${arg} on this branch.`, "warning");
@@ -81,9 +95,9 @@ export function register(pi: ExtensionAPI, copy: (text: string) => Promise<void>
     (branch, index) => codeBlocks(branch).at(index));
   // Text-less (e.g. image-only) inputs still count, so an index never silently skips to another prompt.
   add("copy-input", "Copy a user input", "user input", "index", -1,
-    (branch, index) => branch.map((entry) => messageText(entry, "user")).filter((text) => text !== undefined).at(index));
+    (branch, index) => activeEntries(branch).flatMap((entry) => textBlocks(entry, "user")?.join("") ?? []).at(index));
   add("copy-output", "Copy an assistant answer (text only, no thinking)", "assistant output", "index", -1,
-    (branch, index) => branch.map((entry) => messageText(entry, "assistant")?.trim()).filter((text) => text).at(index));
+    (branch, index) => activeEntries(branch).flatMap((entry) => messageText(entry, "assistant")?.trim() || []).at(index));
   add("copy-conversation", "Copy user and assistant messages (-N last N, N first N)", "conversation", "count", -2,
     conversation);
 }

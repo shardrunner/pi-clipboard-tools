@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { codeBlocks, register } from "./index.ts";
+import type { ExtensionAPI, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { codeBlocks as codeBlocksOf, register } from "./index.ts";
+
+// Fixtures only carry the fields the extension reads.
+const codeBlocks = (entries: unknown[], shellOnly?: boolean) => codeBlocksOf(entries as SessionEntry[], shellOnly);
 
 const assistant = (text: string) => ({
   type: "message", message: { role: "assistant", content: [{ type: "text", text }] },
@@ -129,9 +132,15 @@ test("ignores untagged, non-shell, incomplete, and non-assistant text", () => {
   assert.deepEqual(codeBlocks([assistant("`echo inline`")], true), []);
 });
 
-test("fences are scanned per text block", () => {
+test("fences follow CommonMark closing rules and are scanned per text block", () => {
   const entry = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "```bash\nls\n```" }, { type: "text", text: "Done." }] } };
   assert.deepEqual(codeBlocks([entry], true), ["ls"]);
+  // A longer closer ends the block; it must not merge prose and the next block into one command.
+  assert.deepEqual(codeBlocks([assistant("```bash\nls\n````\n\nprose\n\n```sh\npwd\n```")], true), ["ls", "pwd"]);
+  // A line starting with inline code is not an opening fence.
+  assert.deepEqual(codeBlocks([assistant("```x``` inline\n```bash\nls\n```")], true), ["ls"]);
+  // An example inside an unclosed outer fence is code, not a command.
+  assert.deepEqual(codeBlocks([assistant("~~~~markdown\n```bash\nrm -rf x\n```\n")], true), []);
 });
 
 test("reports missing commands without replacing the clipboard", async () => {
@@ -175,11 +184,13 @@ test("index selects blocks counting from either end", async () => {
   await run("copy-command", branch, "tui", "3");
   await run("copy-command", branch, "tui", "-4");
   await run("copy-command", branch, "tui", "last");
+  await run("copy-command", branch, "tui", "99999999999999999999");
   assert.equal(copied.length, 3);
   assert.deepEqual(notices.slice(3), [
     ["No shell code block for index 3 on this branch.", "warning"],
     ["No shell code block for index -4 on this branch.", "warning"],
     ['/copy-command: expected an integer index, got "last".', "error"],
+    ['/copy-command: expected an integer index, got "99999999999999999999".', "error"],
   ]);
 });
 
@@ -196,6 +207,28 @@ test("copy-output copies assistant text, skipping thinking and tool-call-only me
   await run("copy-output", branch);
   await run("copy-output", branch, "tui", "-2");
   assert.deepEqual(copied, ["Final answer.", "Let me check."]);
+});
+
+test("separate assistant text blocks stay separate Markdown", async () => {
+  const copied: string[] = [];
+  const { run } = commandFixture(async (text) => { copied.push(text); });
+  await run("copy-output", [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "```bash\nls\n```" }, { type: "text", text: "Done." }] } }]);
+  assert.deepEqual(copied, ["```bash\nls\n```\n\nDone."]);
+});
+
+test("failed attempts Pi omitted from context are not counted", async () => {
+  const copied: string[] = [];
+  const { run } = commandFixture(async (text) => { copied.push(text); });
+  const branch = [
+    { id: "u", ...user("question") },
+    { id: "failed", type: "message", message: { role: "assistant", stopReason: "error", content: [{ type: "text", text: "Partial ```bash\nx\n```" }] } },
+    { id: "edit", type: "context_edit", targetId: "failed", replacement: null },
+    { id: "ok", ...assistant("Full answer") },
+  ];
+  await run("copy-conversation", branch);
+  await run("copy-output", branch, "tui", "-2");
+  await run("copy-code", branch);
+  assert.deepEqual(copied, ["## User\n\nquestion\n\n## Assistant\n\nFull answer"]);
 });
 
 test("copy-conversation copies the last or first N user/assistant messages", async () => {
@@ -216,6 +249,8 @@ test("copy-conversation copies the last or first N user/assistant messages", asy
     "## User\n\nsecond\n\n## Assistant\n\nanswer two",
     "## User\n\nfirst\n\n## Assistant\n\ninterim",
   ]);
+  await run("copy-conversation", [user("\n    indented code\n")], "tui", "1");
+  assert.equal(copied.pop(), "## User\n\n    indented code");
   await run("copy-conversation", branch, "tui", "-5");
   assert.match(copied[2], /^## User\n\nfirst\n\n## Assistant\n\ninterim\n\n.*answer two$/s);
   await run("copy-conversation", branch, "tui", "-6");

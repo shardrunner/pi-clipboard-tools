@@ -74,12 +74,14 @@ optional integer index that counts from either end of the current branch: `0` is
 first match, `1` the second, `-1` the last (the default), `-2` the second to last. For
 example, `/copy-code -2` or `/copy-input 0`. Indices count only what the command
 copies: `/copy-command` counts shell blocks, `/copy-code` all fenced blocks,
-`/copy-input` user messages. An out-of-range index or a non-integer argument leaves
-the clipboard unchanged.
+`/copy-input` user messages, `/copy-output` assistant messages with text. Failed
+attempts that Pi retried and dropped from the model context are not counted by any
+command. An out-of-range index or a non-integer argument leaves the clipboard unchanged.
 
 Run `/copy-output` to copy an assistant answer: the visible text only, without
 thinking, tool calls or tool output. Assistant messages without text (tool-call-only)
-are not counted. Pi's built-in `/copy` cannot be extended, so this is a separate command.
+are not counted. Separate text blocks of one message are joined with a blank line.
+Pi's built-in `/copy` cannot be extended, so this is a separate command.
 
 Run `/copy-conversation` to copy user prompts and assistant answers as Markdown
 (`## User` / `## Assistant` sections). Its argument is a count: `-N` copies the last
