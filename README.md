@@ -56,17 +56,6 @@ printf '%s\n' 'hello world'
 
 Review a copied command before you paste it into a shell.
 
-## Behavior and limitations
-
-- Inline code, tool output, incomplete fences and abandoned branches are ignored.
-  If nothing matches, the clipboard is left unchanged.
-- The commands only work in the interactive TUI. Print, JSON and RPC calls are
-  rejected before the clipboard is touched.
-- Copying goes through Pi's built-in `copyToClipboard`. Clipboard errors appear as
-  notifications. Pi can't confirm remote OSC 52 writes, and the terminal may block them.
-- The extension can't tell a visually wrapped line from a real newline written by the
-  model. Ask for shell-fenced code and check what you paste.
-
 ## Choosing what to copy
 
 Every command except `/copy-conversation` (which takes a count, see below) takes an
@@ -89,6 +78,17 @@ N messages (default `-2`, usually the last prompt and answer), `N` the first N. 
 answer interrupted by tool calls can consist of several assistant messages, each
 counted separately. Thinking, tool calls, tool output and text-less messages are
 omitted. If fewer than N messages exist, the clipboard is left unchanged.
+
+## Behavior and limitations
+
+- Inline code, tool output, incomplete fences and abandoned branches are ignored.
+  If nothing matches, the clipboard is left unchanged.
+- The commands only work in the interactive TUI. Print, JSON and RPC calls are
+  rejected before the clipboard is touched.
+- Copying goes through Pi's built-in `copyToClipboard`. Clipboard errors appear as
+  notifications. Pi can't confirm remote OSC 52 writes, and the terminal may block them.
+- The extension can't tell a visually wrapped line from a real newline written by the
+  model. Ask for shell-fenced code and check what you paste.
 
 ## Development
 

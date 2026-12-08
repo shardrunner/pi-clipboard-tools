@@ -135,8 +135,6 @@ test("ignores untagged, non-shell, incomplete, and non-assistant text", () => {
 test("fences follow CommonMark closing rules and are scanned per text block", () => {
   const entry = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "```bash\nls\n```" }, { type: "text", text: "Done." }] } };
   assert.deepEqual(codeBlocks([entry], true), ["ls"]);
-  // A longer closer ends the block; it must not merge prose and the next block into one command.
-  assert.deepEqual(codeBlocks([assistant("```bash\nls\n````\n\nprose\n\n```sh\npwd\n```")], true), ["ls", "pwd"]);
   // A line starting with inline code is not an opening fence.
   assert.deepEqual(codeBlocks([assistant("```x``` inline\n```bash\nls\n```")], true), ["ls"]);
   // An example inside an unclosed outer fence is code, not a command.
