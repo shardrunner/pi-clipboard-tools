@@ -15,6 +15,9 @@ without the terminal's visual line wrapping.
 - `/copy-command`: copy the last shell code block from the assistant.
 - `/copy-code`: copy the last code block in any language.
 - `/copy-input`: copy your last prompt, even after the assistant has replied.
+- `/copy-output`: copy the visible text of the last assistant answer.
+- `/copy-conversation`: copy the last prompt and answer as Markdown.
+- Pick earlier matches by index, e.g. `/copy-code -2`.
 - Copies the original conversation text and **never runs it**.
 
 ## Installation
@@ -32,11 +35,13 @@ For local development, install a checkout instead
 
 ## Usage
 
-| Command         | Copies                                                                                    |
-| --------------- | ----------------------------------------------------------------------------------------- |
-| `/copy-command` | The last complete code block labelled `bash`, `sh`, `zsh` or `shell` from the assistant   |
-| `/copy-code`    | The last complete code block from the assistant in any language, unlabelled ones included |
-| `/copy-input`   | The text of your last message, with line breaks and whitespace kept; images are left out  |
+| Command              | Copies                                                                                    |
+| -------------------- | ----------------------------------------------------------------------------------------- |
+| `/copy-command`      | The last complete code block labelled `bash`, `sh`, `zsh` or `shell` from the assistant   |
+| `/copy-code`         | The last complete code block from the assistant in any language, unlabelled ones included |
+| `/copy-input`        | The text of your last message, with line breaks and whitespace kept; images are left out  |
+| `/copy-output`       | The visible text of the last assistant answer, without thinking or tool calls             |
+| `/copy-conversation` | The last prompt and answer as Markdown                                                    |
 
 All commands only look at the current session branch. Code blocks are copied in full,
 including several commands and intentional line breaks, without the fence or the final
@@ -61,6 +66,26 @@ Review a copied command before you paste it into a shell.
   notifications. Pi can't confirm remote OSC 52 writes, and the terminal may block them.
 - The extension can't tell a visually wrapped line from a real newline written by the
   model. Ask for shell-fenced code and check what you paste.
+
+## Choosing what to copy
+
+Every command takes an optional integer index that counts from either end of the
+current branch: `0` is the first match, `1` the second, `-1` the last (the default),
+`-2` the second to last. For example, `/copy-code -2` or `/copy-input 0`. Indices
+count only what the command copies: `/copy-command` counts shell blocks, `/copy-code`
+all fenced blocks, `/copy-input` user messages. An out-of-range index or a non-integer
+argument leaves the clipboard unchanged.
+
+Run `/copy-output` to copy an assistant answer: the visible text only, without
+thinking, tool calls or tool output. Assistant messages without text (tool-call-only)
+are not counted. Pi's built-in `/copy` cannot be extended, so this is a separate command.
+
+Run `/copy-conversation` to copy user prompts and assistant answers as Markdown
+(`## User` / `## Assistant` sections). Its argument is a count: `-N` copies the last
+N messages (default `-2`, usually the last prompt and answer), `N` the first N. An
+answer interrupted by tool calls can consist of several assistant messages, each
+counted separately. Thinking, tool calls, tool output and text-less messages are
+omitted. If fewer than N messages exist, the clipboard is left unchanged.
 
 ## Development
 

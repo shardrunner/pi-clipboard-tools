@@ -1,7 +1,7 @@
 {
   "name": "pi-clipboard-tools",
   "version": "0.1.0",
-  "description": "Copy shell commands and user input from the active Pi session branch.",
+  "description": "Copy code blocks, prompts, answers and conversations from the active Pi session branch.",
   "license": "MIT",
   "type": "module",
   "engines": { "node": ">=24.0.0" },
