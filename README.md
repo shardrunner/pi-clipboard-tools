@@ -69,12 +69,13 @@ Review a copied command before you paste it into a shell.
 
 ## Choosing what to copy
 
-Every command takes an optional integer index that counts from either end of the
-current branch: `0` is the first match, `1` the second, `-1` the last (the default),
-`-2` the second to last. For example, `/copy-code -2` or `/copy-input 0`. Indices
-count only what the command copies: `/copy-command` counts shell blocks, `/copy-code`
-all fenced blocks, `/copy-input` user messages. An out-of-range index or a non-integer
-argument leaves the clipboard unchanged.
+Every command except `/copy-conversation` (which takes a count, see below) takes an
+optional integer index that counts from either end of the current branch: `0` is the
+first match, `1` the second, `-1` the last (the default), `-2` the second to last. For
+example, `/copy-code -2` or `/copy-input 0`. Indices count only what the command
+copies: `/copy-command` counts shell blocks, `/copy-code` all fenced blocks,
+`/copy-input` user messages. An out-of-range index or a non-integer argument leaves
+the clipboard unchanged.
 
 Run `/copy-output` to copy an assistant answer: the visible text only, without
 thinking, tool calls or tool output. Assistant messages without text (tool-call-only)

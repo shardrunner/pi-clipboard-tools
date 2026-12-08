@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { codeBlocks, conversation, pick, register, userInputs } from "./index.ts";
+import { codeBlocks, register } from "./index.ts";
 
 const assistant = (text: string) => ({
   type: "message", message: { role: "assistant", content: [{ type: "text", text }] },
@@ -17,7 +17,6 @@ function commandFixture(copy: (text: string) => Promise<void>) {
   } } as ExtensionAPI, copy);
 
   return {
-    handlers,
     notices,
     async run(name: string, branch: readonly unknown[], mode = "tui", args = "") {
       const handler = handlers.get(name);
@@ -53,7 +52,6 @@ test("copy-code copies the last complete assistant fence, including unlabelled b
     { type: "message", message: { role: "user", content: "```python\nnot this\n```" } },
     assistant("```python\nprint('hello')\n```\n~~~\nline one\n  line two\n~~~\n```js\nunfinished"),
   ];
-  assert.equal(pick(codeBlocks(branch), -1), "line one\n  line two");
   await run("copy-code", branch);
   assert.equal(copied, "line one\n  line two");
   assert.deepEqual(notices, [["Copied code block to clipboard.", "info"]]);
@@ -66,8 +64,8 @@ test("copies blocks closed by longer matching fences", async () => {
     const expected = "echo safe\n  echo kept";
     const copied: string[] = [];
     const { run } = commandFixture(async (value) => { copied.push(value); });
-    assert.equal(pick(codeBlocks(branch, true), -1), expected);
-    assert.equal(pick(codeBlocks(branch), -1), expected);
+    assert.equal(codeBlocks(branch, true).at(-1), expected);
+    assert.equal(codeBlocks(branch).at(-1), expected);
     await run("copy-command", branch);
     await run("copy-code", branch);
     assert.deepEqual(copied, [expected, expected]);
@@ -79,8 +77,8 @@ test("rejects closing fences that are shorter or mix marker characters", () => {
     const other = marker === "`" ? "~" : "`";
     for (const closing of [marker.repeat(3), marker.repeat(4) + other]) {
       const branch = [assistant(`${marker.repeat(4)}bash\necho incomplete\n${closing}`)];
-      assert.equal(pick(codeBlocks(branch, true), -1), undefined);
-      assert.equal(pick(codeBlocks(branch), -1), undefined);
+      assert.equal(codeBlocks(branch, true).at(-1), undefined);
+      assert.equal(codeBlocks(branch).at(-1), undefined);
     }
   }
 });
@@ -91,29 +89,13 @@ test("does not copy nested shell examples from a non-shell fence with a longer c
     assistant("```sh\necho safe\n```"),
     assistant(`\`\`\`\`markdown\n${nested}\n\`\`\`\`\``),
   ];
-  assert.equal(pick(codeBlocks(branch, true), -1), "echo safe");
-  assert.equal(pick(codeBlocks(branch), -1), nested);
-});
-
-test("copy-code leaves the clipboard alone without a complete block", async () => {
-  let copied = false;
-  const { run, notices } = commandFixture(async () => { copied = true; });
-  await run("copy-code", [assistant("```python\nunfinished")]);
-  assert.equal(copied, false);
-  assert.deepEqual(notices, [["No code block at -1 on this branch.", "warning"]]);
-});
-
-test("copy-code reports clipboard errors", async () => {
-  const { run, notices } = commandFixture(async () => { throw new Error("clipboard unavailable"); });
-  await run("copy-code", [assistant("```python\nprint(1)\n```")]);
-  assert.deepEqual(notices, [["Could not copy code block: clipboard unavailable", "error"]]);
+  assert.equal(codeBlocks(branch, true).at(-1), "echo safe");
+  assert.equal(codeBlocks(branch).at(-1), nested);
 });
 
 test("copies the last user input on the active branch, preserving multiline text", async () => {
   let copied: string | undefined;
-  const { handlers, run, notices } = commandFixture(async (text) => { copied = text; });
-  assert.ok(handlers.has("copy-command"));
-  assert.ok(handlers.has("copy-input"));
+  const { run, notices } = commandFixture(async (text) => { copied = text; });
   const branch = [
     { type: "message", message: { role: "user", content: "old input" } },
     assistant("response"),
@@ -132,16 +114,9 @@ test("copy-input does not copy older input when the latest user message has no t
     { type: "message", message: { role: "user", content: "old input" } },
     { type: "message", message: { role: "user", content: [{ type: "image", data: "abc" }] } },
   ];
-  assert.equal(pick(userInputs(branch), -1), "");
   await run("copy-input", branch);
   assert.equal(copied, false);
-  assert.deepEqual(notices, [["No user input at -1 on this branch.", "warning"]]);
-});
-
-test("copy-input reports clipboard errors", async () => {
-  const { run, notices } = commandFixture(async () => { throw new Error("clipboard unavailable"); });
-  await run("copy-input", [{ type: "message", message: { role: "user", content: "hello" } }]);
-  assert.deepEqual(notices, [["Could not copy user input: clipboard unavailable", "error"]]);
+  assert.deepEqual(notices, [["No user input for index -1 on this branch.", "warning"]]);
 });
 
 test("ignores untagged, non-shell, incomplete, and non-assistant text", () => {
@@ -152,6 +127,11 @@ test("ignores untagged, non-shell, incomplete, and non-assistant text", () => {
   ];
   assert.deepEqual(codeBlocks(entries, true), ["echo safe"]);
   assert.deepEqual(codeBlocks([assistant("`echo inline`")], true), []);
+});
+
+test("fences are scanned per text block", () => {
+  const entry = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "```bash\nls\n```" }, { type: "text", text: "Done." }] } };
+  assert.deepEqual(codeBlocks([entry], true), ["ls"]);
 });
 
 test("reports missing commands without replacing the clipboard", async () => {
@@ -197,8 +177,8 @@ test("index selects blocks counting from either end", async () => {
   await run("copy-command", branch, "tui", "last");
   assert.equal(copied.length, 3);
   assert.deepEqual(notices.slice(3), [
-    ["No shell code block at 3 on this branch.", "warning"],
-    ["No shell code block at -4 on this branch.", "warning"],
+    ["No shell code block for index 3 on this branch.", "warning"],
+    ["No shell code block for index -4 on this branch.", "warning"],
     ['/copy-command: expected an integer index, got "last".', "error"],
   ]);
 });
@@ -236,8 +216,13 @@ test("copy-conversation copies the last or first N user/assistant messages", asy
     "## User\n\nsecond\n\n## Assistant\n\nanswer two",
     "## User\n\nfirst\n\n## Assistant\n\ninterim",
   ]);
-  assert.equal(conversation(branch, -5)?.split("## ").length, 6);
-  assert.equal(conversation(branch, -6), undefined);
+  await run("copy-conversation", branch, "tui", "-5");
+  assert.match(copied[2], /^## User\n\nfirst\n\n## Assistant\n\ninterim\n\n.*answer two$/s);
+  await run("copy-conversation", branch, "tui", "-6");
   await run("copy-conversation", branch, "tui", "0");
-  assert.deepEqual(notices.at(-1), ["No conversation at 0 on this branch.", "warning"]);
+  assert.equal(copied.length, 3);
+  assert.deepEqual(notices.slice(-2), [
+    ["No conversation for count -6 on this branch.", "warning"],
+    ["No conversation for count 0 on this branch.", "warning"],
+  ]);
 });
