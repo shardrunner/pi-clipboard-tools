@@ -2,13 +2,14 @@
 
 > **Disclaimer:** This extension is vibe coded for personal use. Use at your own risk.
 
-Copy code blocks and previous prompts from [Pi](https://pi.dev) exactly as written,
-without the terminal's visual line wrapping.
+Copy code blocks, prompts, answers and conversations from [Pi](https://pi.dev)
+exactly as written, without the terminal's visual line wrapping.
 
 ## Why
 
 - Copying from the terminal also copies its visual line wrapping, so pasted commands break or behave differently.
 - Reusing a long earlier prompt means scrolling back and selecting it by hand.
+- Sharing an answer or exchange elsewhere means selecting it by hand, thinking and tool output included.
 
 ## Features
 
